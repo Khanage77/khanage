@@ -139,6 +139,24 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
 .toast.upd #upd-go{background:var(--accent);color:var(--accent-fg)}
 @media (prefers-reduced-motion:no-preference){ .hist li,.btn{transition:border-color .15s,background .15s} }
 
+/* Done: the big green button under the exercises, and the well-done card it opens */
+.btn.done{display:block;width:100%;margin-top:14px;padding:16px 18px;font:800 19px/1 var(--display);letter-spacing:.02em;color:#fff;background:linear-gradient(135deg,#58b02c,#2f8a1c);border-color:transparent;box-shadow:0 6px 18px var(--glow)}
+.btn.done:active{transform:translateY(1px);box-shadow:0 2px 8px var(--glow)}
+.btn.done.is-done{background:var(--accent-soft);color:var(--accent);box-shadow:none;border-color:var(--accent)}
+.cheer{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:rgba(15,22,28,.62)}
+.cheer-card{width:100%;max-width:380px;background:var(--surface);border-radius:22px;padding:26px 22px 20px;text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.35);border-top:6px solid var(--brand)}
+.cheer-badge{width:76px;height:76px;margin:0 auto 14px;border-radius:50%;display:grid;place-items:center;font-size:40px;line-height:1;color:#fff;background:linear-gradient(135deg,#58b02c,#2f8a1c);box-shadow:0 8px 24px var(--glow)}
+.cheer-card h2{margin:0;font:800 26px/1.15 var(--display);color:var(--accent)}
+.cheer-card p{margin:10px 0 0;font-size:16px}
+.cheer-stats{margin-top:14px;font-size:13px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums}
+.cheer-card .btn{margin-top:18px;width:100%;padding:13px}
+@media (prefers-reduced-motion:no-preference){
+  .cheer{animation:cheer-fade .2s ease-out}
+  .cheer-card{animation:cheer-pop .35s cubic-bezier(.2,1.4,.4,1)}
+  @keyframes cheer-fade{from{opacity:0}}
+  @keyframes cheer-pop{from{transform:scale(.8);opacity:0}}
+}
+
 .rout{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:13px;font-weight:700;color:var(--muted)}
 .rout .seg button{padding:7px 15px;font-size:14px}
 /* Progress tab: weekly targets, body weight and measurements */
@@ -270,7 +288,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
 
   /* Snapshots from the synced store are frozen: always work on an editable copy. */
   const clone=o=>JSON.parse(JSON.stringify(o));
-  const canon=s=>JSON.stringify([s.date||'',s.unit||'',(s.exercises||[]).map(e=>[e.name||'',(e.sets||[]).map(x=>[x.reps??null,x.weight??null])])]);
+  const canon=s=>JSON.stringify([s.date||'',s.unit||'',(s.exercises||[]).map(e=>[e.name||'',(e.sets||[]).map(x=>[x.reps??null,x.weight??null])]),s.done?1:0]);
   /* Every workout remembers the unit it was logged in, so switching kg/lb never relabels old data. */
   const sessUnit=s=>(s&&s.unit)||unit;
   const convertW=(w,from,to)=>{ if(w==null||from===to) return w; const v=from==='kg'?w*2.20462:w/2.20462; return Math.round(v*2)/2 };
@@ -338,6 +356,39 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
       toast('🏆 New PR! Well done, you’re getting stronger — '+e.name.trim()+' '+(x.weight!=null?x.weight+' '+sessUnit(sess):x.reps+' reps'),4500,'pr');
       if(navigator.vibrate) navigator.vibrate([40,60,40]); }
     return true }
+
+  /* ---------- Done: finish the workout and say well done ---------- */
+  const CHEERS=[
+    ['Well done!','Another workout in the bank. That is how progress is made.'],
+    ['Great work!','You showed up and put the work in. Be proud of that.'],
+    ['Workout complete!','Stronger than yesterday. Keep it going.'],
+    ['Nice one!','Consistency beats everything, and you just added another session.'],
+    ['Done and dusted!','That effort adds up. Rest well, you earned it.'],
+    ['Congratulations!','You finished what you started. See you at the next one.'],
+    ['Strong session!','Every rep counted today. Well done.'],
+    ['You did it!','One more step towards your goal. Enjoy the feeling.']
+  ];
+  function closeCheer(){ const c=$('#cheer'); if(c) c.remove(); }
+  function finishWorkout(){ const sess=sessions[currentId]; if(!sess) return;
+    if(!logged(sess)){ toast('Log at least one set first, then tap Done'); return }
+    const first=!sess.done;
+    if(first){ sess.done=true; sess.doneAt=Date.now(); scheduleSave(currentId); renderEditor(); renderHistory(); }
+    const ex=sess.exercises.filter(e=>e.sets.some(s=>s.reps!=null||s.weight!=null));
+    const sets=ex.reduce((t,e)=>t+e.sets.filter(s=>s.reps!=null||s.weight!=null).length,0);
+    const prs=ex.reduce((t,e)=>{ const b=bestBefore(e.name,sess); return t+e.sets.filter(x=>isPR(sess,e,x,b)).length },0);
+    const vol=volume(sess), m=CHEERS[Math.floor(Math.random()*CHEERS.length)];
+    const stats=[ex.length+(ex.length===1?' exercise':' exercises'),sets+(sets===1?' set':' sets')];
+    if(vol>0) stats.push(vol.toLocaleString()+' '+sessUnit(sess)+' lifted');
+    if(prs>0) stats.push('🏆 '+prs+(prs===1?' new PR':' new PRs'));
+    closeCheer();
+    const c=document.createElement('div'); c.id='cheer'; c.className='cheer'; c.setAttribute('role','dialog'); c.setAttribute('aria-modal','true'); c.setAttribute('aria-labelledby','cheer-title');
+    c.innerHTML='<div class="cheer-card"><div class="cheer-badge" aria-hidden="true">✓</div><h2 id="cheer-title">'+esc(m[0])+'</h2><p>'+esc(m[1])+'</p>'
+      +'<div class="cheer-stats">'+esc((sess.routine?'Workout '+sess.routine+' · ':'')+stats.join(' · '))+'</div>'
+      +'<button type="button" class="btn primary" id="cheer-close">Close</button></div>';
+    c.addEventListener('click',ev=>{ if(ev.target===c||ev.target.id==='cheer-close') closeCheer(); });
+    document.body.appendChild(c); $('#cheer-close').focus();
+    if(first&&navigator.vibrate) navigator.vibrate([60,50,60,50,120]); }
+  document.addEventListener('keydown',ev=>{ if(ev.key==='Escape') closeCheer(); });
 
   /* ---------- storage backends ---------- */
   function localStore(){
@@ -416,6 +467,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
       +'<div class="actions"><button type="button" class="btn primary" id="add-ex">+ Add exercise</button>'
       +(lastSession(currentId)?'<button type="button" class="btn" id="repeat-sess" title="Start a new workout with the same exercises as last time">Repeat last</button>':'')
       +'<button type="button" class="btn" id="new-sess">New workout</button><button type="button" class="btn danger" id="del-sess">Delete</button></div>'
+      +'<button type="button" class="btn done'+(sess.done?' is-done':'')+'" id="done-sess">'+(sess.done?'✓ Workout done':'✓ Done')+'</button>'
       +(confirmDelete?'<div class="confirm" id="confirm">Delete this workout for good?<button type="button" class="btn danger" id="del-yes">Delete</button><button type="button" class="btn" id="del-no">Keep</button></div>':'')
       +'<div class="foot"><span class="vol">Volume <b id="vol">'+volume(sess).toLocaleString()+'</b> '+su+'</span><span class="status '+status.kind+'" id="status">'+esc(status.text)+'</span></div>';
   }
@@ -425,7 +477,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     if(!ids.length){ $('#hist').innerHTML='<li class="empty" style="border:0;background:none">Your first workout will appear here once you log a set.</li>'; return }
     $('#hist').innerHTML=ids.map(id=>{const s=sessions[id];const ex=(s.exercises||[]).filter(e=>e.name.trim());
       return '<li class="'+(id===currentId?'active':'')+'"><button type="button" class="open" data-open="'+id+'">'
-        +'<div class="d"><b>'+esc(fmtDate(s.date))+'</b><span>'+(s.routine?esc(s.routine)+' · ':'')+ex.length+' ex · '+volume(s).toLocaleString()+' '+sessUnit(s)+'</span></div>'
+        +'<div class="d"><b>'+esc(fmtDate(s.date))+'</b><span>'+(s.done?'✓ ':'')+(s.routine?esc(s.routine)+' · ':'')+ex.length+' ex · '+volume(s).toLocaleString()+' '+sessUnit(s)+'</span></div>'
         +(ex.length?'<div class="lines">'+ex.map(e=>{ const best=bestBefore(e.name,s); return '<div><span>'+esc(e.name)+'</span><span>'+e.sets.map(x=>fmtSet(x)+(isPR(s,e,x,best)?'<b class="pr" title="Personal record">★</b>':'')).join(' · ')+'</span></div>' }).join('')+'</div>':'<div class="lines"><div><span style="color:var(--muted)">Empty workout</span></div></div>')
         +'</button></li>'}).join('');
   }
@@ -453,6 +505,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     else if(b.dataset.delset!=null){ const e=sess.exercises[+b.dataset.delset]; if(e&&e.sets.length>1){ const last=e.sets[e.sets.length-1]; if(last.reps!=null||last.weight!=null){ toast('Clear set '+e.sets.length+' first, then remove it'); return } e.sets.pop(); scheduleSave(currentId); renderEditor(); renderHistory(); } }
     else if(b.dataset.rm!=null){ sess.exercises.splice(+b.dataset.rm,1); if(!sess.exercises.length) sess.exercises.push(blankEx()); scheduleSave(currentId); renderEditor(); renderHistory(); }
     else if(b.dataset.rout){ if(sess&&sess.routine===b.dataset.rout&&!logged(sess)) return; startRoutine(b.dataset.rout); }
+    else if(b.id==='done-sess'){ finishWorkout(); }
     else if(b.id==='new-sess'){ openNew(); }
     else if(b.id==='repeat-sess'){ openRepeat(); }
     else if(b.id==='del-sess'){ confirmDelete=true; renderEditor(); }
