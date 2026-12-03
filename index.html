@@ -156,6 +156,12 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
   @keyframes cheer-fade{from{opacity:0}}
   @keyframes cheer-pop{from{transform:scale(.8);opacity:0}}
 }
+/* Monday nudge: email last week's workouts to yourself */
+.weekmail{display:flex;align-items:center;gap:10px;margin-top:12px;padding:12px 14px;border-radius:14px;background:var(--accent-soft);border:1px solid var(--accent)}
+.weekmail .wm-text{flex:1;min-width:0;font-size:14px}
+.weekmail .wm-text b{display:block;font:800 16px/1.2 var(--display);color:var(--accent)}
+.weekmail .x{color:var(--muted);font-size:20px;line-height:1;padding:4px 8px;border-radius:6px}
+.setting .fld.wide{flex:1 1 200px}
 
 .rout{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:13px;font-weight:700;color:var(--muted)}
 .rout .seg button{padding:7px 15px;font-size:14px}
@@ -228,6 +234,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
   </div>
 
   <div id="view-workouts">
+    <div id="weekmail"></div>
     <section class="card" id="editor" aria-live="polite">
       <div class="empty">Connecting…</div>
     </section>
@@ -255,6 +262,9 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
       <div class="seg" role="group" aria-label="Save open workout as routine" id="rout-save">
         <button type="button" data-rsave="A">A</button><button type="button" data-rsave="B">B</button><button type="button" data-rsave="C">C</button><button type="button" data-rsave="D">D</button>
       </div></div>
+    <div class="setting"><span>Weekly summary email <span class="note" style="margin:0">(where the Monday summary is sent)</span></span>
+      <label class="fld wide">Email address<input type="email" id="mail-to" inputmode="email" autocomplete="email" placeholder="you@example.com"></label>
+    </div>
     <div class="setting" id="targets"><span>Weekly targets</span>
       <label class="fld">Strength<input type="number" inputmode="numeric" min="0" max="14" step="1" data-target="strength"></label>
       <label class="fld">Hikes<input type="number" inputmode="numeric" min="0" max="14" step="1" data-target="hike"></label>
@@ -472,6 +482,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
       +'<div class="foot"><span class="vol">Volume <b id="vol">'+volume(sess).toLocaleString()+'</b> '+su+'</span><span class="status '+status.kind+'" id="status">'+esc(status.text)+'</span></div>';
   }
   function renderHistory(){
+    if(typeof renderWeekMail==='function'&&booted) renderWeekMail();
     const ids=sortedIds().filter(id=>hasContent(sessions[id])||id===currentId);
     $('#hist-count').textContent=ids.length?ids.length+(ids.length===1?' workout':' workouts'):'';
     if(!ids.length){ $('#hist').innerHTML='<li class="empty" style="border:0;background:none">Your first workout will appear here once you log a set.</li>'; return }
@@ -599,6 +610,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
         +'<button type="button" class="step" data-dec="'+k+'" aria-label="Remove a '+label.toLowerCase()+'"'+(n?'':' disabled')+'>−</button><button type="button" class="step add" data-inc="'+k+'" aria-label="Log a '+label.toLowerCase()+'">+</button></div>' });
     $('#week').innerHTML='<div class="card-head"><span class="eyebrow">Week · '+esc(shortDate(ws))+' – '+esc(shortDate(we))+'</span><input type="date" id="week-date" value="'+esc(weekDate)+'" aria-label="Day to log for"></div>'
       +'<div class="tally"><b>'+done+'</b> of '+total+' sessions done'+(total&&done>=total?' — target hit':'')+'</div>'+rows
+      +'<div class="actions"><button type="button" class="btn" id="week-mail">Email this week’s summary</button></div>'
       +'<p class="note">Hikes and pilates are logged on the date shown above. Change the date to view or fill in another week.</p>';
   }
 
@@ -659,6 +671,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     $('#tab-workouts').setAttribute('aria-pressed',!p); $('#tab-progress').setAttribute('aria-pressed',p); sure=null; if(p) renderProgress(); }
   $('#tab-workouts').onclick=()=>showTab('workouts'); $('#tab-progress').onclick=()=>showTab('progress');
 
+  $('#view-progress').addEventListener('click',ev=>{ if(ev.target.id==='week-mail') emailWeek(weekStart(weekDate)); });
   $('#view-progress').addEventListener('change',ev=>{ if(ev.target.id==='week-date'&&ev.target.value){ weekDate=ev.target.value; renderWeek() } });
   $('#view-progress').addEventListener('click',ev=>{
     const b=ev.target.closest('button'); if(!b) return;
@@ -693,6 +706,51 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     saveBody(); syncTargets(); if(!$('#view-progress').hidden) renderProgress(); }
   let bodyHasTargets=false; try{ const raw=JSON.parse(localStorage.getItem(BODY_KEY)||'null'); bodyHasTargets=!!(raw&&raw.targets) }catch(e){}
 
+  /* ---------- weekly summary email ----------
+     Workouts never leave the phone, so the app cannot send mail itself. Instead it writes the summary and hands it to
+     the phone's mail app, ready to send. From Monday a banner offers last week's summary until it is sent or dismissed. */
+  const MAIL_KEY='youfit.mailto', MAILWK_KEY='youfit.mailweek';
+  let mailTo=''; try{ mailTo=localStorage.getItem(MAIL_KEY)||'' }catch(e){}
+  let mailWeek=''; try{ mailWeek=localStorage.getItem(MAILWK_KEY)||'' }catch(e){}
+  $('#mail-to').value=mailTo;
+  $('#mail-to').addEventListener('change',ev=>{ mailTo=ev.target.value.trim(); try{ localStorage.setItem(MAIL_KEY,mailTo) }catch(e){} if(mailTo) toast('Weekly summary will go to '+mailTo); });
+  const weekSessions=ws=>{ const we=addDays(ws,6); return Object.keys(sessions).map(id=>sessions[id]).filter(s=>logged(s)&&(s.date||'')>=ws&&(s.date||'')<=we).sort((a,b)=>earlier(a,b)?-1:1) };
+  const dayDate=iso=>dOf(iso).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'});
+  function weekSummary(ws,detail){ const we=addDays(ws,6), list=weekSessions(ws), t=body.targets, L=[];
+    const days=new Set(list.map(s=>s.date)).size; let prs=0;
+    const acts=k=>body.acts.filter(a=>a.type===k&&a.date>=ws&&a.date<=we).length;
+    L.push('YouFit week: '+shortDate(ws)+' – '+shortDate(we),'');
+    L.push(!list.length?'No workouts logged this week. A new week is a fresh start — get the first one in.'
+      :t.strength&&days>=t.strength?'Target hit: '+days+' of '+t.strength+' strength sessions. Great week — keep it going!'
+      :t.strength?days+' of '+t.strength+' strength sessions done. Good work — go for the full '+t.strength+' this week.'
+      :list.length+(list.length===1?' workout':' workouts')+' done. Good work — keep it going.');
+    L.push('');
+    list.forEach(s=>{ const ex=(s.exercises||[]).filter(e=>e.sets.some(x=>x.reps!=null||x.weight!=null)), su=sessUnit(s), v=volume(s);
+      const sets=ex.reduce((n,e)=>n+e.sets.filter(x=>x.reps!=null||x.weight!=null).length,0);
+      L.push(dayDate(s.date)+(s.routine?' · Workout '+s.routine:'')+' · '+ex.length+(ex.length===1?' exercise':' exercises')+' · '+sets+(sets===1?' set':' sets')+(v>0?' · '+v.toLocaleString()+' '+su:''));
+      ex.forEach(e=>{ const b=bestBefore(e.name,s), done=e.sets.filter(x=>x.reps!=null||x.weight!=null);
+        const n=done.filter(x=>isPR(s,e,x,b)).length; prs+=n;
+        if(detail) L.push('  '+(e.name.trim()||'Exercise')+': '+done.map(x=>x.weight==null?x.reps+' reps':fmtSet(x)).join(', ')+(n?' (PR)':'')) });
+      if(detail) L.push('') });
+    if(!detail&&list.length) L.push('');
+    if(prs) L.push('New personal records: '+prs);
+    ACTS.forEach(([k,label])=>{ const n=acts(k); if(n||t[k]) L.push(label+': '+n+' of '+t[k]) });
+    const wk=body.weights.filter(w=>w.date>=ws&&w.date<=we).sort(byDate); if(wk.length){ const w=wk[wk.length-1]; L.push('Body weight: '+n1(bw(w.w,w.unit))+' '+unit) }
+    return {subject:'YouFit weekly summary · '+shortDate(ws)+' – '+shortDate(we), text:L.join('\n').trim(), count:list.length} }
+  function emailWeek(ws){ let m=weekSummary(ws,true); if(!m.count){ toast('No workouts logged in that week yet'); return false }
+    const enc=x=>encodeURIComponent(x.text.replace(/\n/g,'\r\n'));
+    if(enc(m).length>6000) m=weekSummary(ws,false); // very long weeks: leave out the set-by-set lines so the mail app accepts it
+    if(!mailTo) toast('Tip: add your email under Settings so it is filled in for you',4000);
+    location.href='mailto:'+encodeURIComponent(mailTo).replace(/%40/g,'@')+'?subject='+encodeURIComponent(m.subject)+'&body='+enc(m); return true }
+  function markWeekMail(ws){ mailWeek=ws; try{ localStorage.setItem(MAILWK_KEY,ws) }catch(e){} renderWeekMail(); }
+  function renderWeekMail(){ const el=$('#weekmail'), ws=addDays(weekStart(today()),-7), n=weekSessions(ws).length;
+    if(!n||mailWeek>=ws){ el.innerHTML=''; return }
+    el.innerHTML='<div class="weekmail"><div class="wm-text"><b>Last week: '+n+(n===1?' workout':' workouts')+' done</b>'+esc(shortDate(ws))+' – '+esc(shortDate(addDays(ws,6)))+' · email yourself the summary</div>'
+      +'<button type="button" class="btn primary sm" id="wm-send">Email it</button><button type="button" class="x" id="wm-skip" aria-label="Dismiss">×</button></div>'; }
+  $('#weekmail').addEventListener('click',ev=>{ const ws=addDays(weekStart(today()),-7);
+    if(ev.target.id==='wm-send'){ if(emailWeek(ws)) markWeekMail(ws) } else if(ev.target.id==='wm-skip') markWeekMail(ws); });
+  document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&booted) renderWeekMail(); }); // app left open over the weekend still shows the banner on Monday
+
   /* ---------- boot ---------- */
   function onData(remote){
     const prevId=currentId, before=currentId&&sessions[currentId]?canon(sessions[currentId]):null;
@@ -713,7 +771,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
       renderEditor();
       if(keep){ const n=document.getElementById(keep); if(n) n.focus(); }
     }
-    booted=true;
+    booted=true; renderWeekMail();
   }
   function start(){
     store=localStore();

@@ -7,6 +7,7 @@ A phone-first workout logger: two sets per exercise by default — set 3, 4 or 5
 - **kg / lb** is remembered per workout. Tapping the toggle converts the open workout and becomes the default for new ones; older workouts keep the unit they were logged in.
 - **Personal records**: when a set beats your best ever weight (or reps, for bodyweight moves) for that exercise, you get a "New PR!" cheer, the set turns green, and it is starred in History.
 - **Done button**: the big green button under the exercises finishes the workout and shows a well-done message with a summary (exercises, sets, weight lifted, new PRs). Finished workouts get a ✓ in History.
+- **Weekly summary email**: from Monday, a banner offers last week's workouts as an email. One tap opens the phone's mail app with the summary written and addressed to the email saved under Settings; you press send. The Progress tab has the same button for any week. Nothing is uploaded: the app only hands the text to your mail app.
 - **Progress tab**: a weekly scorecard (strength sessions counted from your logged workouts, plus hikes and pilates you tick off against your own weekly targets), body-weight tracking from a start weight to a goal with a progress bar and chart, and body measurements (waist, chest, hips, arm, thigh). Targets are set under Settings.
 - When a new version is published, the app shows a **Reload** prompt instead of silently waiting for the next open.
 
@@ -31,4 +32,4 @@ A phone-first workout logger: two sets per exercise by default — set 3, 4 or 5
 
 ## Updating the app
 
-Edit the files, bump `CACHE` in `sw.js` (e.g. `youfit-v8`), and push. Phones that already have the app show a Reload prompt the next time it is opened or brought to the front.
+Edit the files, bump `CACHE` in `sw.js` (e.g. `youfit-v9`), and push. Phones that already have the app show a Reload prompt the next time it is opened or brought to the front.
