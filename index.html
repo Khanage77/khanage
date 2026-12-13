@@ -128,6 +128,13 @@ h1 small{display:block;font:700 11px/1 var(--body);color:var(--muted);text-trans
 input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:800}
 .hist .lines b.pr{color:var(--accent);margin-left:2px}
 .toast.pr{background:linear-gradient(135deg,var(--brand),var(--accent));color:var(--accent-fg);font-weight:700;padding:12px 16px;text-align:center;box-shadow:0 8px 28px var(--glow)}
+/* Routines A–D: a letter badge on each workout and a "last routine" card at the top */
+.rt{display:inline-grid;place-items:center;font:800 13px/1 var(--display);font-style:normal;min-width:22px;height:22px;padding:0 6px;border-radius:7px;background:linear-gradient(135deg,var(--brand),var(--accent));color:var(--accent-fg);margin-right:8px;vertical-align:2px}
+.rt.big{min-width:54px;height:54px;font-size:28px;border-radius:14px;margin:0;box-shadow:0 4px 14px var(--glow);flex:none}
+.li-row{display:flex;align-items:center;gap:14px}
+.li-main{font:800 20px/1.2 var(--display);margin-top:4px}
+.li-ago{font-weight:700;color:var(--muted);font-size:15px}
+.li-sub{font-size:13px;color:var(--muted)}
 .empty{color:var(--muted);font-size:14px;padding:14px;text-align:center;border:1px dashed var(--line);border-radius:10px;margin-top:10px}
 .toast{border-radius:12px}
 .note{font-size:13px;color:var(--muted);margin-top:10px}
@@ -235,6 +242,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
 
   <div id="view-workouts">
     <div id="weekmail"></div>
+    <section class="card" id="lastinfo" hidden></section>
     <section class="card" id="editor" aria-live="polite">
       <div class="empty">Connecting…</div>
     </section>
@@ -298,7 +306,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
 
   /* Snapshots from the synced store are frozen: always work on an editable copy. */
   const clone=o=>JSON.parse(JSON.stringify(o));
-  const canon=s=>JSON.stringify([s.date||'',s.unit||'',(s.exercises||[]).map(e=>[e.name||'',(e.sets||[]).map(x=>[x.reps??null,x.weight??null])]),s.done?1:0]);
+  const canon=s=>JSON.stringify([s.date||'',s.unit||'',s.routine||'',(s.exercises||[]).map(e=>[e.name||'',(e.sets||[]).map(x=>[x.reps??null,x.weight??null])]),s.done?1:0]);
   /* Every workout remembers the unit it was logged in, so switching kg/lb never relabels old data. */
   const sessUnit=s=>(s&&s.unit)||unit;
   const convertW=(w,from,to)=>{ if(w==null||from===to) return w; const v=from==='kg'?w*2.20462:w/2.20462; return Math.round(v*2)/2 };
@@ -343,6 +351,12 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     confirmDelete=false; scheduleSave(currentId); renderAll();
     const inp=document.getElementById('ex-0-r0'); if(inp) inp.focus();
     toast('Workout '+k+' ready · '+r.length+' exercises'); }
+  /* Last routine card: the most recent routine you actually logged sets in, and the next one in the A → B → C → D rotation */
+  const lastRoutine=excludeId=>{ for(const id of sortedIds()){ const s=sessions[id]; if(id!==excludeId&&s.routine&&logged(s)) return s } return null };
+  const nextRoutine=r=>ROUT_IDS[(ROUT_IDS.indexOf(r)+1)%ROUT_IDS.length];
+  const daysAgo=iso=>{ const [y,m,d]=(iso||'').split('-').map(Number); if(!y) return ''; const t=new Date();
+    const n=Math.round((new Date(t.getFullYear(),t.getMonth(),t.getDate())-new Date(y,m-1,d))/864e5);
+    return n<=0?'today':n===1?'yesterday':n+' days ago' };
 
   /* ---------- personal records ---------- */
   const toKg=(w,u)=>u==='lb'?w/2.20462:w;
@@ -488,11 +502,27 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     if(!ids.length){ $('#hist').innerHTML='<li class="empty" style="border:0;background:none">Your first workout will appear here once you log a set.</li>'; return }
     $('#hist').innerHTML=ids.map(id=>{const s=sessions[id];const ex=(s.exercises||[]).filter(e=>e.name.trim());
       return '<li class="'+(id===currentId?'active':'')+'"><button type="button" class="open" data-open="'+id+'">'
-        +'<div class="d"><b>'+esc(fmtDate(s.date))+'</b><span>'+(s.done?'✓ ':'')+(s.routine?esc(s.routine)+' · ':'')+ex.length+' ex · '+volume(s).toLocaleString()+' '+sessUnit(s)+'</span></div>'
+        +'<div class="d"><b>'+(s.routine?'<i class="rt" title="Routine '+esc(s.routine)+'">'+esc(s.routine)+'</i>':'')+esc(fmtDate(s.date))+'</b><span>'+(s.done?'✓ ':'')+ex.length+' ex · '+volume(s).toLocaleString()+' '+sessUnit(s)+'</span></div>'
         +(ex.length?'<div class="lines">'+ex.map(e=>{ const best=bestBefore(e.name,s); return '<div><span>'+esc(e.name)+'</span><span>'+e.sets.map(x=>fmtSet(x)+(isPR(s,e,x,best)?'<b class="pr" title="Personal record">★</b>':'')).join(' · ')+'</span></div>' }).join('')+'</div>':'<div class="lines"><div><span style="color:var(--muted)">Empty workout</span></div></div>')
         +'</button></li>'}).join('');
   }
-  function renderAll(){ renderNames(); renderEditor(); renderHistory(); }
+  /* Top card: which routine you did last, how long ago, and a button to start the next one */
+  function renderLast(){
+    const el=$('#lastinfo'), cur=sessions[currentId], last=lastRoutine(currentId);
+    if(!last){
+      const any=lastSession(currentId); if(!any){ el.hidden=true; return }
+      el.hidden=false;
+      el.innerHTML='<span class="eyebrow">Last workout</span><div class="li-main">'+esc(fmtDate(any.date))+' <span class="li-ago">· '+daysAgo(any.date)+'</span></div>'
+        +'<p class="note" style="margin:6px 0 0">Start your workouts with the A, B, C or D buttons and YouFit will show your last routine and which one is next.</p>';
+      return }
+    const nxt=nextRoutine(last.routine);
+    el.hidden=false;
+    el.innerHTML='<div class="li-row"><div class="rt big" aria-hidden="true">'+esc(last.routine)+'</div><div><span class="eyebrow">Last routine</span>'
+      +'<div class="li-main">Routine '+esc(last.routine)+' <span class="li-ago">· '+daysAgo(last.date)+'</span></div><div class="li-sub">'+esc(fmtDate(last.date))+'</div></div></div>'
+      +(cur&&cur.routine?'<p class="note" style="margin:10px 0 0">Today: Routine '+esc(cur.routine)+'</p>'
+        :'<div class="actions"><button type="button" class="btn primary" id="start-next" data-r="'+nxt+'">Start routine '+nxt+'</button></div>');
+  }
+  function renderAll(){ renderNames(); renderLast(); renderEditor(); renderHistory(); }
 
   /* ---------- events ---------- */
   $('#editor').addEventListener('input',ev=>{
@@ -530,6 +560,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     if(currentId!==b.dataset.open) discardIfUnlogged();
     currentId=b.dataset.open; confirmDelete=false; renderAll(); window.scrollTo({top:0,behavior:'smooth'});
   });
+  $('#lastinfo').addEventListener('click',ev=>{ const b=ev.target.closest('#start-next'); if(b){ startRoutine(b.dataset.r); window.scrollTo({top:0,behavior:'smooth'}); } });
   function openNew(){
     discardIfUnlogged();
     currentId=uid(); sessions[currentId]=blankSession(); confirmDelete=false; renderAll();
@@ -765,7 +796,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
       if(ids.length&&sessions[ids[0]].date===today()) currentId=ids[0]; else { currentId=uid(); sessions[currentId]=blankSession(); }
     }
     const after=sessions[currentId]?canon(sessions[currentId]):null;
-    renderNames(); renderHistory();
+    renderNames(); renderLast(); renderHistory();
     if(!booted||prevId!==currentId||before!==after){
       const a=document.activeElement, keep=a&&a.id&&$('#editor').contains(a)?a.id:null;
       renderEditor();
@@ -789,9 +820,9 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
   }
   const csvCell=v=>{const s=String(v??'');return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
   $('#export-csv').onclick=()=>{
-    const rows=[['date','exercise','set','reps','weight','unit']];
+    const rows=[['date','exercise','set','reps','weight','unit','routine']];
     for(const id of sortedIds().reverse()){ const s=sessions[id]; if(!hasContent(s)) continue;
-      (s.exercises||[]).forEach(e=>{ if(!e.name.trim()) return; e.sets.forEach((x,k)=>{ if(x.reps==null&&x.weight==null) return; rows.push([s.date,e.name.trim(),k+1,x.reps??'',x.weight??'',sessUnit(s)]) }) }) }
+      (s.exercises||[]).forEach(e=>{ if(!e.name.trim()) return; e.sets.forEach((x,k)=>{ if(x.reps==null&&x.weight==null) return; rows.push([s.date,e.name.trim(),k+1,x.reps??'',x.weight??'',sessUnit(s),s.routine||'']) }) }) }
     if(rows.length===1){ toast('Nothing to export yet'); return }
     download('youfit-workouts-'+today()+'.csv',rows.map(r=>r.map(csvCell).join(',')).join('\n'),'text/csv');
   };
