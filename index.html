@@ -319,6 +319,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
   const repeatSession=src=>Object.assign({date:today(),unit,createdAt:Date.now(),exercises:(src.exercises||[]).filter(e=>e.name.trim()).map(e=>Object.assign({name:e.name.trim(),sets:Array.from({length:Math.max(1,e.sets.length)},blankSet)},e.target?{target:e.target}:{}))},src.routine?{routine:src.routine}:{});
   /* A workout counts as done once at least one set has a number in it; a routine that was only opened does not */
   const logged=sess=>(sess.exercises||[]).some(e=>e.sets.some(s=>s.reps!=null||s.weight!=null));
+  const HIST_MAX=6;
   const fmtDate=iso=>{const [y,m,d]=(iso||'').split('-').map(Number);if(!y)return iso||'';return new Date(y,m-1,d).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short',year:'numeric'})};
   const fmtSet=s=>(s.reps??'–')+'×'+(s.weight??'–');
   const volume=sess=>(sess.exercises||[]).reduce((t,e)=>t+e.sets.reduce((u,s)=>u+((+s.reps||0)*(+s.weight||0)),0),0);
@@ -497,8 +498,9 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
   }
   function renderHistory(){
     if(typeof renderWeekMail==='function'&&booted) renderWeekMail();
-    const ids=sortedIds().filter(id=>hasContent(sessions[id])||id===currentId);
-    $('#hist-count').textContent=ids.length?ids.length+(ids.length===1?' workout':' workouts'):'';
+    // Only workouts with at least one set logged, newest six; older ones stay saved (and in the CSV/backup)
+    const all=sortedIds().filter(id=>logged(sessions[id])), ids=all.slice(0,HIST_MAX);
+    $('#hist-count').textContent=!all.length?'':all.length>HIST_MAX?'Last '+HIST_MAX+' of '+all.length:all.length+(all.length===1?' workout':' workouts');
     if(!ids.length){ $('#hist').innerHTML='<li class="empty" style="border:0;background:none">Your first workout will appear here once you log a set.</li>'; return }
     $('#hist').innerHTML=ids.map(id=>{const s=sessions[id];const ex=(s.exercises||[]).filter(e=>e.name.trim());
       return '<li class="'+(id===currentId?'active':'')+'"><button type="button" class="open" data-open="'+id+'">'
