@@ -382,6 +382,35 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
       if(navigator.vibrate) navigator.vibrate([40,60,40]); }
     return true }
 
+  /* ---------- wrong-weight check ----------
+     A weight more than 25% above your best for that exercise is probably a typo (151 for 15), so ask before keeping it.
+     Until you answer, the weight is held here and is not saved, counted in the volume or cheered as a PR. */
+  const JUMP=1.25;
+  let held=null, heldTimer=null; // {id,i,k,v,best}: the weight waiting for a yes or no
+  // Best to compare with, in kg: earlier workouts plus the other sets of this exercise in the open workout
+  function bestSoFar(sess,i,k){ const e=sess.exercises[i], n=e.name.trim().toLowerCase(); let b=bestBefore(e.name,sess).bestW;
+    sess.exercises.forEach((o,oi)=>{ if(oi!==i&&(!n||o.name.trim().toLowerCase()!==n)) return;
+      o.sets.forEach((x,xk)=>{ if(oi===i&&xk===k) return; if(x.weight>0){ const kg=toKg(x.weight,sessUnit(sess)); if(b==null||kg>b) b=kg } }) });
+    return b }
+  function bigJump(sess,i,k,v){ if(!(v>0)) return null; const b=bestSoFar(sess,i,k); return b!=null&&toKg(v,sessUnit(sess))>b*JUMP+1e-6?b:null }
+  function dropHeld(){ clearTimeout(heldTimer); held=null; }
+  function askHeld(){ clearTimeout(heldTimer); const h=held, sess=h&&sessions[h.id]; if(!sess||h.id!==currentId||$('#wcheck')) return;
+    const e=sess.exercises[h.i], su=sessUnit(sess), name=e.name.trim();
+    const c=document.createElement('div'); c.id='wcheck'; c.className='cheer'; c.setAttribute('role','alertdialog'); c.setAttribute('aria-modal','true'); c.setAttribute('aria-labelledby','wcheck-title'); c.setAttribute('aria-describedby','wcheck-text');
+    c.innerHTML='<div class="cheer-card"><h2 id="wcheck-title">Is '+esc(h.v)+' '+su+' correct?</h2>'
+      +'<p id="wcheck-text">That is a big jump. Your best'+(name?' for '+esc(name):'')+' so far is '+esc(convertW(h.best,'kg',su))+' '+su+'.</p>'
+      +'<button type="button" class="btn primary" id="wcheck-no">No, change it</button><button type="button" class="btn" id="wcheck-yes">Yes, '+esc(h.v)+' '+su+' is right</button></div>';
+    c.addEventListener('click',ev=>{ if(ev.target.id==='wcheck-no') answerHeld(false); else if(ev.target.id==='wcheck-yes') answerHeld(true); });
+    document.body.appendChild(c); $('#wcheck-no').focus(); }
+  function answerHeld(yes){ const h=held, c=$('#wcheck'); if(c) c.remove(); dropHeld(); const sess=h&&sessions[h.id]; if(!sess) return;
+    sess.exercises[h.i].sets[h.k].weight=yes?h.v:null; scheduleSave(h.id); renderEditor(); renderHistory();
+    if(yes) cheerPR(sess,h.i,h.k); else { const n=document.getElementById('ex-'+h.i+'-w'+h.k); if(n) n.focus() }
+    if(h.next) checkExercise(sess,h.i,h.k+1); }
+  // Weights typed before the exercise had a name are checked once it gets one
+  function checkExercise(sess,i,from){ const e=sess.exercises[i]; if(!e) return;
+    for(let k=from;k<e.sets.length;k++){ const v=e.sets[k].weight, best=bestBefore(e.name,sess).bestW;
+      if(v>0&&best!=null&&toKg(v,sessUnit(sess))>best*JUMP+1e-6&&!e.sets.slice(0,k).some(x=>x.weight>=v)){ held={id:currentId,i,k,v,best,next:true}; askHeld(); return } } }
+
   /* ---------- Done: finish the workout and say well done ---------- */
   const CHEERS=[
     ['Well done!','Another workout in the bank. That is how progress is made.'],
@@ -413,7 +442,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     c.addEventListener('click',ev=>{ if(ev.target===c||ev.target.id==='cheer-close') closeCheer(); });
     document.body.appendChild(c); $('#cheer-close').focus();
     if(first&&navigator.vibrate) navigator.vibrate([60,50,60,50,120]); }
-  document.addEventListener('keydown',ev=>{ if(ev.key==='Escape') closeCheer(); });
+  document.addEventListener('keydown',ev=>{ if(ev.key==='Escape'){ if($('#wcheck')) answerHeld(false); else closeCheer() } });
 
   /* ---------- storage backends ---------- */
   function localStore(){
@@ -536,10 +565,15 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
       const best=bestBefore(e.name,sess);
       e.sets.forEach((s,k)=>{ const r=ex.querySelector('[data-f=reps][data-k="'+k+'"]'), w=ex.querySelector('[data-f=weight][data-k="'+k+'"]'); if(r) r.placeholder=phReps(last,k); if(w) w.placeholder=phWeight(last,k,su);
         const pr=isPR(sess,e,s,best); [r,w].forEach(n=>{ if(n){ n.classList.toggle('pr',pr); n.title=pr?'Personal record':'' } }); }); }
-    else { const v=t.value===''?null:+t.value; const k=+t.dataset.k; e.sets[k][t.dataset.f]=isNaN(v)?null:v; $('#vol').textContent=volume(sess).toLocaleString();
-      const pr=cheerPR(sess,+ex.dataset.i,k); ex.querySelectorAll('[data-k="'+k+'"]').forEach(n=>{ n.classList.toggle('pr',pr); n.title=pr?'Personal record':'' }); }
+    else { const v=t.value===''?null:+t.value; const k=+t.dataset.k, i=+ex.dataset.i; e.sets[k][t.dataset.f]=isNaN(v)?null:v;
+      if(t.dataset.f==='weight'){ dropHeld(); const best=bigJump(sess,i,k,v);
+        if(best!=null){ held={id:currentId,i,k,v,best}; e.sets[k].weight=null; heldTimer=setTimeout(askHeld,1500) } } // asks when you leave the box, or after a short pause
+      $('#vol').textContent=volume(sess).toLocaleString();
+      const pr=!held&&cheerPR(sess,i,k); ex.querySelectorAll('[data-k="'+k+'"]').forEach(n=>{ n.classList.toggle('pr',pr); n.title=pr?'Personal record':'' }); }
     scheduleSave(currentId); renderHistory();
   });
+  $('#editor').addEventListener('change',ev=>{ const t=ev.target, ex=t.closest('.ex'), sess=sessions[currentId]; if(!ex||!sess) return;
+    if(held) askHeld(); else if(t.dataset.f==='name') checkExercise(sess,+ex.dataset.i,0); });
   $('#editor').addEventListener('click',ev=>{
     const b=ev.target.closest('button'); if(!b) return;
     const sess=sessions[currentId];
