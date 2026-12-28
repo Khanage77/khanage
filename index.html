@@ -79,6 +79,13 @@ h1 small{display:block;font:700 11px/1 var(--body);color:var(--muted);text-trans
 .ex .setctl{grid-column:1/-1;display:flex;gap:6px;justify-content:flex-end}
 .ex .setctl button{font-size:12px;font-weight:700;color:var(--accent);padding:4px 10px;border-radius:999px;border:1px solid var(--accent-soft);background:var(--accent-soft)}
 .ex .setctl button:hover{border-color:var(--accent)}
+/* Alternative exercise: button at the left of the set buttons, and which exercise it stands in for */
+.ex .setctl .alt{margin-right:auto}
+.ex .instead{grid-column:1/-1;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.hist .lines small{color:var(--muted);font-size:12px}
+.cheer.top{place-items:start center;padding-top:9vh;overflow:auto}
+.cheer.top input{margin-top:14px;padding:12px}
+.cheer.top .btn+.btn{margin-top:10px}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;font-size:13px;font-weight:600}
 .seg button{padding:6px 12px;color:var(--muted)}
 .seg button[aria-pressed=true]{background:var(--accent);color:var(--accent-fg)}
@@ -306,7 +313,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
 
   /* Snapshots from the synced store are frozen: always work on an editable copy. */
   const clone=o=>JSON.parse(JSON.stringify(o));
-  const canon=s=>JSON.stringify([s.date||'',s.unit||'',s.routine||'',(s.exercises||[]).map(e=>[e.name||'',(e.sets||[]).map(x=>[x.reps??null,x.weight??null])]),s.done?1:0]);
+  const canon=s=>JSON.stringify([s.date||'',s.unit||'',s.routine||'',(s.exercises||[]).map(e=>[e.name||'',e.alt?e.alt.name||'':'',(e.sets||[]).map(x=>[x.reps??null,x.weight??null])]),s.done?1:0]);
   /* Every workout remembers the unit it was logged in, so switching kg/lb never relabels old data. */
   const sessUnit=s=>(s&&s.unit)||unit;
   const convertW=(w,from,to)=>{ if(w==null||from===to) return w; const v=from==='kg'?w*2.20462:w/2.20462; return Math.round(v*2)/2 };
@@ -315,8 +322,19 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
   const blankSet=()=>({reps:null,weight:null});
   const blankEx=()=>({name:'',sets:Array.from({length:defaultSets},blankSet)});
   const blankSession=()=>({date:today(),unit,exercises:[blankEx()],createdAt:Date.now()});
+  const sameName=(a,b)=>String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase();
+  const setDone=x=>x.reps!=null||x.weight!=null;
+  /* An alternative done for one day carries alt:{name,target,n}: the exercise it stands in for and how many sets that had.
+     Its own name is what history, last-time hints and records go by. */
+  const altOf=e=>e.alt&&typeof e.alt.name==='string'&&e.alt.name.trim()&&!sameName(e.alt.name,e.name)?e.alt:null;
+  /* The workout as planned, with alternatives turned back into the exercises they replaced: used by Repeat last and by saving a routine */
+  function planOf(list){ const out=[];
+    (list||[]).forEach(e=>{ if(!e.name.trim()) return; const a=altOf(e), p=a?{name:a.name.trim(),target:a.target||'',n:+a.n||e.sets.length,alt:true}:{name:e.name.trim(),target:e.target||'',n:e.sets.length,alt:false};
+      const hit=out.find(o=>sameName(o.name,p.name)&&(o.alt||p.alt)); // original and alternative both done that day: one exercise in the plan
+      if(hit){ hit.n=Math.max(hit.n,p.n); hit.alt=true } else out.push(p) });
+    return out }
   /* Repeat: same exercises and set counts as the last logged workout, values left empty */
-  const repeatSession=src=>Object.assign({date:today(),unit,createdAt:Date.now(),exercises:(src.exercises||[]).filter(e=>e.name.trim()).map(e=>Object.assign({name:e.name.trim(),sets:Array.from({length:Math.max(1,e.sets.length)},blankSet)},e.target?{target:e.target}:{}))},src.routine?{routine:src.routine}:{});
+  const repeatSession=src=>Object.assign({date:today(),unit,createdAt:Date.now(),exercises:planOf(src.exercises).map(p=>Object.assign({name:p.name,sets:Array.from({length:Math.min(MAX_SETS,Math.max(1,p.n))},blankSet)},p.target?{target:p.target}:{}))},src.routine?{routine:src.routine}:{});
   /* A workout counts as done once at least one set has a number in it; a routine that was only opened does not */
   const logged=sess=>(sess.exercises||[]).some(e=>e.sets.some(s=>s.reps!=null||s.weight!=null));
   const HIST_MAX=6;
@@ -377,7 +395,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     return false }
   const celebrated=new Set(); // one cheer per set while the page is open
   function cheerPR(sess,i,k){ const e=sess.exercises[i], x=e.sets[k]; if(!isPR(sess,e,x)) return false;
-    const key=currentId+':'+i+':'+k; if(!celebrated.has(key)){ celebrated.add(key);
+    const key=currentId+':'+e.name.trim().toLowerCase()+':'+k; if(!celebrated.has(key)){ celebrated.add(key);
       toast('🏆 New PR! Well done, you’re getting stronger — '+e.name.trim()+' '+(x.weight!=null?x.weight+' '+sessUnit(sess):x.reps+' reps'),4500,'pr');
       if(navigator.vibrate) navigator.vibrate([40,60,40]); }
     return true }
@@ -411,6 +429,48 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     for(let k=from;k<e.sets.length;k++){ const v=e.sets[k].weight, best=bestBefore(e.name,sess).bestW;
       if(v>0&&best!=null&&toKg(v,sessUnit(sess))>best*JUMP+1e-6&&!e.sets.slice(0,k).some(x=>x.weight>=v)){ held={id:currentId,i,k,v,best,next:true}; askHeld(); return } } }
 
+  /* ---------- alternative exercise ----------
+     Machine busy? Swap in a similar exercise for this workout only. The saved routine is never touched.
+     Sets already logged are never dropped: you say which exercise they belong to. */
+  const otherWith=(sess,i,name)=>sess.exercises.findIndex((o,k)=>k!==i&&sameName(o.name,name));
+  // Back to original is offered unless the original is also in this workout and the alternative has sets in it
+  const canGoBack=(sess,i)=>{ const e=sess.exercises[i], a=altOf(e); return !!a&&(otherWith(sess,i,a.name)<0||!e.sets.some(setDone)) };
+  // keep=true leaves the logged sets where they are and puts the new exercise underneath with the sets that are left
+  function swapExercise(i,to,keep){ const sess=sessions[currentId], e=sess.exercises[i]; let at=i;
+    if(keep){ let n=e.sets.length; while(n>1&&!setDone(e.sets[n-1])) n--;
+      const left=e.sets.length-n||defaultSets; if(to.alt) to.alt.n=Math.max(to.alt.n,e.sets.length); e.sets.length=n;
+      at=i+1; sess.exercises.splice(at,0,Object.assign({sets:Array.from({length:left},blankSet)},to)); }
+    else sess.exercises[i]=Object.assign({sets:e.sets},to);
+    scheduleSave(currentId); renderNames(); renderEditor(); renderHistory();
+    const x=sess.exercises[at], k=x.sets.findIndex(s=>!setDone(s)), n=document.getElementById('ex-'+at+'-r'+Math.max(0,k)); if(n) n.focus();
+    toast(to.alt?to.name+' instead of '+to.alt.name:'Back to '+to.name);
+    if(!keep) checkExercise(sess,at,0); }
+  function askAlternative(i){ const sess=sessions[currentId], e=sess.exercises[i], cur=e.name.trim(); if(!cur) return;
+    const root=altOf(e)||{name:cur,target:e.target||'',n:e.sets.length};
+    altDialog('Alternative for '+cur,'Just for this workout. Your saved routine stays the same.',cur,'the alternative',e.sets.some(setDone),true,(name,keep)=>{
+      if(sameName(name,cur)){ toast('That is the same exercise. Type a different one.'); return false }
+      // A plain rep range suits the alternative too; "30 seconds" or "10 each side" belongs to the original only
+      swapExercise(i,Object.assign({name,alt:{name:root.name,target:root.target||'',n:+root.n||e.sets.length}},/^\d+\s*[–-]\s*\d+ reps$/.test(root.target||'')?{target:root.target}:{}),keep) }) }
+  function goBack(i){ const sess=sessions[currentId], e=sess.exercises[i], a=altOf(e); if(!a) return;
+    const o=otherWith(sess,i,a.name), to=Object.assign({name:a.name},a.target?{target:a.target}:{});
+    if(o>=0){ const s=sess.exercises[o].sets; while(s.length<Math.min(MAX_SETS,+a.n||1)) s.push(blankSet()); // hand its unused sets back
+      sess.exercises.splice(i,1); scheduleSave(currentId); renderEditor(); renderHistory(); toast('Back to '+a.name); return }
+    if(!e.sets.some(setDone)){ swapExercise(i,to,false); return }
+    altDialog('Back to '+a.name,'',e.name.trim(),a.name,true,false,(_,keep)=>swapExercise(i,to,keep)) }
+  function closeAlt(){ const c=$('#altask'); if(c) c.remove(); }
+  function altDialog(title,text,from,toName,hasSets,ask,go){ closeAlt();
+    const c=document.createElement('div'); c.id='altask'; c.className='cheer top'; c.setAttribute('role','dialog'); c.setAttribute('aria-modal','true'); c.setAttribute('aria-labelledby','alt-title');
+    c.innerHTML='<div class="cheer-card"><h2 id="alt-title">'+esc(title)+'</h2>'+(text?'<p>'+esc(text)+'</p>':'')
+      +(ask?'<input type="text" id="alt-name" list="exnames" placeholder="What are you doing instead?" aria-label="Alternative exercise" autocomplete="off" autocapitalize="sentences" enterkeyhint="done">':'')
+      +(hasSets?'<p>You already logged sets here. Which exercise were they?</p><button type="button" class="btn primary" data-go="keep">'+esc(from)+'</button><button type="button" class="btn" data-go="move">'+esc(toName[0].toUpperCase()+toName.slice(1))+'</button>'
+        :'<button type="button" class="btn primary" data-go="move">Use this exercise</button>')
+      +'<button type="button" class="btn" id="alt-cancel">Cancel</button></div>';
+    const run=keep=>{ const inp=$('#alt-name'), name=inp?inp.value.trim().replace(/\s+/g,' '):''; if(inp&&!name){ toast('Type the exercise you are doing instead'); inp.focus(); return }
+      if(sessions[currentId]&&go(name,keep)!==false) closeAlt(); };
+    c.addEventListener('click',ev=>{ const b=ev.target.closest('button'); if(!b) return; if(b.id==='alt-cancel') closeAlt(); else if(b.dataset.go) run(b.dataset.go==='keep'); });
+    c.addEventListener('keydown',ev=>{ if(ev.key==='Enter'&&ev.target.id==='alt-name'){ ev.preventDefault(); if(hasSets) ev.target.blur(); else run(false) } });
+    document.body.appendChild(c); (c.querySelector('input')||c.querySelector('button')).focus(); }
+
   /* ---------- Done: finish the workout and say well done ---------- */
   const CHEERS=[
     ['Well done!','Another workout in the bank. That is how progress is made.'],
@@ -442,7 +502,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     c.addEventListener('click',ev=>{ if(ev.target===c||ev.target.id==='cheer-close') closeCheer(); });
     document.body.appendChild(c); $('#cheer-close').focus();
     if(first&&navigator.vibrate) navigator.vibrate([60,50,60,50,120]); }
-  document.addEventListener('keydown',ev=>{ if(ev.key==='Escape'){ if($('#wcheck')) answerHeld(false); else closeCheer() } });
+  document.addEventListener('keydown',ev=>{ if(ev.key==='Escape'){ if($('#wcheck')) answerHeld(false); else if($('#altask')) closeAlt(); else closeCheer() } });
 
   /* ---------- storage backends ---------- */
   function localStore(){
@@ -510,7 +570,8 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
           +'<input type="number" inputmode="decimal" min="0" step="any" id="ex-'+i+'-w'+k+'" placeholder="'+esc(phWeight(last,k,su))+'" value="'+(s.weight??'')+'" data-f="weight" data-k="'+k+'"'+pr+'>'
           +(k===0?'<button type="button" class="rm" style="grid-row:span '+n+'" data-rm="'+i+'" aria-label="Remove exercise" title="Remove exercise">×</button>':'')
         }).join('')
-        +'<div class="setctl">'+(n>1?'<button type="button" data-delset="'+i+'" aria-label="Remove last set">– set</button>':'')+(n<MAX_SETS?'<button type="button" data-addset="'+i+'" aria-label="Add a set">+ set</button>':'')+'</div>'
+        +(altOf(e)?'<div class="instead">Instead of '+esc(altOf(e).name)+'</div>':'')
+        +'<div class="setctl">'+(canGoBack(sess,i)?'<button type="button" class="alt" data-altback="'+i+'">↩ Back to original</button>':'<button type="button" class="alt" data-alt="'+i+'"'+(e.name.trim()?'':' hidden')+'>⇄ Alternative</button>')+(n>1?'<button type="button" data-delset="'+i+'" aria-label="Remove last set">– set</button>':'')+(n<MAX_SETS?'<button type="button" data-addset="'+i+'" aria-label="Add a set">+ set</button>':'')+'</div>'
         +(i<sess.exercises.length-1?'<div class="divider"></div>':'')
         +'</div>';
     }).join('');
@@ -534,7 +595,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     $('#hist').innerHTML=ids.map(id=>{const s=sessions[id];const ex=(s.exercises||[]).filter(e=>e.name.trim());
       return '<li class="'+(id===currentId?'active':'')+'"><button type="button" class="open" data-open="'+id+'">'
         +'<div class="d"><b>'+(s.routine?'<i class="rt" title="Routine '+esc(s.routine)+'">'+esc(s.routine)+'</i>':'')+esc(fmtDate(s.date))+'</b><span>'+(s.done?'✓ ':'')+ex.length+' ex · '+volume(s).toLocaleString()+' '+sessUnit(s)+'</span></div>'
-        +(ex.length?'<div class="lines">'+ex.map(e=>{ const best=bestBefore(e.name,s); return '<div><span>'+esc(e.name)+'</span><span>'+e.sets.map(x=>fmtSet(x)+(isPR(s,e,x,best)?'<b class="pr" title="Personal record">★</b>':'')).join(' · ')+'</span></div>' }).join('')+'</div>':'<div class="lines"><div><span style="color:var(--muted)">Empty workout</span></div></div>')
+        +(ex.length?'<div class="lines">'+ex.map(e=>{ const best=bestBefore(e.name,s); return '<div><span>'+esc(e.name)+(altOf(e)?' <small>instead of '+esc(altOf(e).name)+'</small>':'')+'</span><span>'+e.sets.map(x=>fmtSet(x)+(isPR(s,e,x,best)?'<b class="pr" title="Personal record">★</b>':'')).join(' · ')+'</span></div>' }).join('')+'</div>':'<div class="lines"><div><span style="color:var(--muted)">Empty workout</span></div></div>')
         +'</button></li>'}).join('');
   }
   /* Top card: which routine you did last, how long ago, and a button to start the next one */
@@ -561,7 +622,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     if(t.id==='sess-date'){ if(t.value){sess.date=t.value; scheduleSave(currentId); renderHistory()} return }
     const ex=t.closest('.ex'); if(!ex) return;
     const e=sess.exercises[+ex.dataset.i]; if(!e) return;
-    if(t.dataset.f==='name'){ e.name=t.value; const last=lastFor(e.name,currentId), su=sessUnit(sess); ex.querySelector('.last').textContent=lastText(last,su,e);
+    if(t.dataset.f==='name'){ e.name=t.value; const last=lastFor(e.name,currentId), su=sessUnit(sess); ex.querySelector('.last').textContent=lastText(last,su,e); const ab=ex.querySelector('[data-alt]'); if(ab) ab.hidden=!e.name.trim();
       const best=bestBefore(e.name,sess);
       e.sets.forEach((s,k)=>{ const r=ex.querySelector('[data-f=reps][data-k="'+k+'"]'), w=ex.querySelector('[data-f=weight][data-k="'+k+'"]'); if(r) r.placeholder=phReps(last,k); if(w) w.placeholder=phWeight(last,k,su);
         const pr=isPR(sess,e,s,best); [r,w].forEach(n=>{ if(n){ n.classList.toggle('pr',pr); n.title=pr?'Personal record':'' } }); }); }
@@ -580,6 +641,7 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     if(b.id==='add-ex'){ sess.exercises.push(blankEx()); renderEditor(); const n=sess.exercises.length-1; const inp=document.getElementById('ex-'+n+'-name'); if(inp) inp.focus(); }
     else if(b.dataset.addset!=null){ const e=sess.exercises[+b.dataset.addset]; if(e&&e.sets.length<MAX_SETS){ e.sets.push(blankSet()); scheduleSave(currentId); renderEditor(); renderHistory(); const inp=document.getElementById('ex-'+b.dataset.addset+'-r'+(e.sets.length-1)); if(inp) inp.focus(); } }
     else if(b.dataset.delset!=null){ const e=sess.exercises[+b.dataset.delset]; if(e&&e.sets.length>1){ const last=e.sets[e.sets.length-1]; if(last.reps!=null||last.weight!=null){ toast('Clear set '+e.sets.length+' first, then remove it'); return } e.sets.pop(); scheduleSave(currentId); renderEditor(); renderHistory(); } }
+    else if(b.dataset.alt!=null||b.dataset.altback!=null){ if(held||$('#wcheck')) return; if(b.dataset.alt!=null) askAlternative(+b.dataset.alt); else goBack(+b.dataset.altback); } // answer the wrong-weight question first
     else if(b.dataset.rm!=null){ sess.exercises.splice(+b.dataset.rm,1); if(!sess.exercises.length) sess.exercises.push(blankEx()); scheduleSave(currentId); renderEditor(); renderHistory(); }
     else if(b.dataset.rout){ if(sess&&sess.routine===b.dataset.rout&&!logged(sess)) return; startRoutine(b.dataset.rout); }
     else if(b.id==='done-sess'){ finishWorkout(); }
@@ -631,9 +693,9 @@ input.pr{border-color:var(--accent);background:var(--accent-soft);color:var(--ac
     const sess=sessions[currentId]; if(sess){ let changed=false; sess.exercises.forEach(e=>{ if(!e.name.trim()&&e.sets.every(x=>x.reps==null&&x.weight==null)&&e.sets.length!==n){ e.sets=Array.from({length:n},blankSet); changed=true } }); if(changed) renderEditor(); }
   }
   $('#rout-save').addEventListener('click',ev=>{ const b=ev.target.closest('[data-rsave]'); if(!b) return; const k=b.dataset.rsave, sess=sessions[currentId];
-    const ex=sess?(sess.exercises||[]).filter(e=>e.name.trim()):[]; if(!ex.length){ toast('Open a workout with exercises first'); return }
+    const ex=sess?planOf(sess.exercises):[], alts=ex.some(p=>p.alt); if(!ex.length){ toast('Open a workout with exercises first'); return }
     if(rsaveArmed!==k){ rsaveArmed=k; toast('Tap '+k+' again to replace routine '+k+' with the open workout ('+ex.length+' exercises)',4000); return } // two taps, so a routine is never replaced by accident
-    rsaveArmed=null; routines[k]=ex.map(e=>({name:e.name.trim(),target:e.target||''})); if(saveRoutines()) toast('Routine '+k+' saved · '+ex.length+' exercises'); });
+    rsaveArmed=null; routines[k]=ex.map(p=>({name:p.name,target:p.target})); if(saveRoutines()) toast('Routine '+k+' saved · '+ex.length+' exercises'+(alts?', with the originals instead of the alternatives':''),alts?4500:0); });
   $('#sets-seg').addEventListener('click',ev=>{ const b=ev.target.closest('[data-sets]'); if(b) setDefaultSets(+b.dataset.sets); });
   setDefaultSets(defaultSets);
 
